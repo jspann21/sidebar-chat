@@ -32,7 +32,6 @@ export type Appearance = keyof typeof appearanceLabels;
 export const connectionLabels = {plan: 'ChatGPT with optional API features', 'plan-only': 'ChatGPT login only', api: 'API key only'};
 export type Connection = keyof typeof connectionLabels;
 export interface Settings {
-  saveHistory: boolean;
   starterSuggestions: boolean; followupSuggestions: boolean;
   planStarterModel: string; apiStarterModel: string;
   connection: Connection; planModel: string;
@@ -44,7 +43,7 @@ export interface Settings {
 }
 export const defaults: Settings = {
   starterSuggestions: false, followupSuggestions: false, planStarterModel: '', apiStarterModel: '',
-  saveHistory: false, connection: 'plan', planModel: '',
+  connection: 'plan', planModel: '',
   secret: '', model: '', effort: 'xhigh', appearance: 'Obsidian', zoom: 100,
   auto: true, instructions: '', webSearchByDefault: false, skills: [],
 };

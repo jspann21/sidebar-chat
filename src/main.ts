@@ -1,6 +1,6 @@
-import {editorInfoField, FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, requireApiVersion, type SettingDefinitionItem, TFile, WorkspaceLeaf} from 'obsidian';
-import {join} from 'node:path';
+import {editorInfoField, MarkdownView, Notice, Plugin, PluginSettingTab, requireApiVersion, type SettingDefinitionItem, TFile, WorkspaceLeaf} from 'obsidian';
 import {getCurrentWebContents} from '@electron/remote';
+import {shell} from 'electron';
 import {Decoration, EditorView, ViewPlugin, type ViewUpdate} from '@codemirror/view';
 import {createHash} from 'node:crypto';
 import {Sidebar} from './sidebar';
@@ -10,7 +10,7 @@ import {catalogLifetime, type ModelChoice} from './models';
 import {accountSettings, confirmClearHistory, helpRows, modelSettings, type PreferenceRow, renderRows} from './options';
 import {button, dialog, keepPickerEscape} from './ui';
 import {appearanceLabels, defaults, newChat, type Appearance, type Connection, type Chat, type Edit, type Message, type NoteSnapshot, type Saved} from './state';
-import {emptyHistory, HistoryFile, HistoryKeyUnavailable, type ChatHistory} from './history';
+import {emptyHistory, expired, HistoryStore, HistoryKeyUnavailable, removeChats, retentionOptions, type ChatHistory, type Retention} from './history';
 import {applyChanges, documentChange, editChanges, shiftRanges, type Change} from './edit-history';
 import {editTargets, moveTarget} from './passage-targets';
 import {currentSelection} from './context';
@@ -28,7 +28,8 @@ export default class ChatPlugin extends Plugin {
   account!: PlanAccount;
   private lastNote: MarkdownView | null = null;
   private write = Promise.resolve();
-  private historyFile?: HistoryFile;
+  history!: HistoryStore;
+  private savedSettings = '';
   private historyIssue?: HistoryIssue;
   private historyGeneration = 0;
   private historyListeners = new Set<() => void>();
@@ -36,21 +37,23 @@ export default class ChatPlugin extends Plugin {
   private connectionListeners = new Set<(change: 'mode' | 'key') => void>();
   private projectCatalog?: {fingerprint: string; models: ModelChoice[]; until: number};
   private preferencesTab?: Preferences;
-  private readonly linkedMessages = new Map<string, Set<Message>>();
+  private readonly linkedMessages = new Map<string, Set<Pick<Message, 'edit' | 'citations'>>>();
   private readonly latestEdits = new Map<string, Edit>();
   private writingEdit = false;
   private trackingTimer?: number;
   async onload() {
     const saved = await this.loadData() as Pick<Saved, 'settings'> | null;
-    this.data = {settings: saved ? saved.settings : structuredClone(defaults), ...emptyHistory()};
-    const adapter = this.app.vault.adapter;
-    if (adapter instanceof FileSystemAdapter)
-      this.historyFile = new HistoryFile(join(adapter.getBasePath(),
-        this.manifest.dir ?? this.app.vault.configDir + '/plugins/' + this.manifest.id, 'history.enc'), this.app.secretStorage,
-        () => {
-          getCurrentWebContents().session.flushStorageData();
-        });
+    const settings = structuredClone(defaults);
+    for (const key of Object.keys(defaults) as (keyof typeof defaults)[])
+      if (saved?.settings && Object.hasOwn(saved.settings, key)) Object.assign(settings, {[key]: saved.settings[key]});
+    this.data = {settings, ...emptyHistory()};
+    this.savedSettings = JSON.stringify(settings);
+    this.history = new HistoryStore(this.app, () => getCurrentWebContents().session.flushStorageData());
     await this.restoreHistory();
+    this.registerInterval(window.setInterval(() => {
+      if (this.history.retention !== 'forever' && !this.historyBlocked)
+        void this.queueWrite(() => this.pruneHistory(), 'Could not remove expired chats on this device.');
+    }, 86_400_000));
     this.account = new PlanAccount(this.app, this.manifest.dir ?? this.app.vault.configDir + '/plugins/' + this.manifest.id);
     this.register(() => this.account.close());
     if (this.preferences.connection !== 'api') await this.restorePlan();
@@ -95,9 +98,11 @@ export default class ChatPlugin extends Plugin {
     }));
   }
   private async restoreHistory() {
-    if (!this.preferences.saveHistory) return;
+    if (!this.history.enabled && this.history.retention === 'forever') return;
     try {
-      this.replaceHistory(await this.getHistoryFile().load() ?? emptyHistory());
+      const saved = await this.history.load();
+      await this.pruneHistory(saved);
+      if (this.history.enabled) this.replaceHistory(saved);
     } catch (error) {
       this.historyIssue = error instanceof HistoryKeyUnavailable ? 'key' : 'read';
       new Notice(this.historyWarning);
@@ -107,7 +112,7 @@ export default class ChatPlugin extends Plugin {
   get historyWarning() {
     switch (this.historyIssue) {
       case 'key': return 'Session only. The key for saved chats is unavailable in Obsidian keychain.';
-      case 'read': return 'Session only. ChatGPT could not open the saved history in this vault.';
+      case 'read': return 'Session only. Could not open the encrypted history on this device.';
       case 'write': return 'Chat changes could not be saved. Keep this session open until saving succeeds.';
       default: return '';
     }
@@ -121,9 +126,27 @@ export default class ChatPlugin extends Plugin {
     this.historyIssue = issue;
     for (const listener of [...this.historyListeners]) listener();
   }
-  private getHistoryFile() {
-    if (!this.historyFile) throw new Error('Saved chat history is only available in Obsidian Desktop.');
-    return this.historyFile;
+  private async pruneHistory(history?: ChatHistory) {
+    if (this.history.retention === 'forever') return;
+    const saved = history ?? (this.history.enabled ? this.data : await this.history.load());
+    const now = Date.now();
+    const views = this.app.workspace.getLeavesOfType(VIEW).map(leaf => leaf.view).filter(view => view instanceof Sidebar);
+    const old = saved.chats.filter(chat => expired(chat, this.history.retention, now) &&
+      !views.some(view => view.busyWith(chat)));
+    if (!old.length) return;
+    removeChats(saved, new Set(old.map(chat => chat.id)));
+    if (saved === this.data) {
+      for (const chat of old) chat.deleted = true;
+      this.indexHistory();
+      for (const view of views) for (const chat of old) view.forgetChat(chat);
+      await this.saveArchive();
+    } else await this.history.save(saved);
+  }
+  setRetention(retention: Retention) {
+    return this.queueWrite(async () => {
+      this.history.configure(this.history.enabled, retention);
+      if (!this.historyBlocked) await this.pruneHistory();
+    }, 'Could not update chat retention or remove expired chats. Check the history settings.');
   }
   private replaceHistory(history: ChatHistory, reset = false) {
     if (reset) for (const chat of this.data.chats) chat.deleted = true;
@@ -140,8 +163,7 @@ export default class ChatPlugin extends Plugin {
   }
   private async saveArchive() {
     try {
-      const {chats, currentByNote} = this.data;
-      await this.getHistoryFile().save(structuredClone({chats, currentByNote}));
+      await this.history.save(this.data);
       this.setHistoryIssue();
     } catch (error) {
       this.setHistoryIssue('write');
@@ -151,23 +173,31 @@ export default class ChatPlugin extends Plugin {
   setSaveHistory(enabled: boolean) {
     const generation = this.historyGeneration;
     return this.queueWrite(async () => {
-      if (enabled === this.preferences.saveHistory || generation !== this.historyGeneration) return;
+      if ((enabled === this.history.enabled && !this.historyBlocked) || generation !== this.historyGeneration) return;
       // Include pending drafts and moved passage links before closing saved chats.
       const keepSession = !enabled && !!this.historyIssue;
       if (!enabled && !keepSession) await this.saveArchive();
-      const history = enabled ? await this.getHistoryFile().load() ?? emptyHistory() : emptyHistory();
+      let history = emptyHistory();
+      if (enabled) {
+        try {
+          history = await this.history.load();
+          await this.pruneHistory(history);
+        } catch (error) {
+          this.setHistoryIssue(error instanceof HistoryKeyUnavailable ? 'key' : 'read');
+          throw error;
+        }
+      }
       if (generation !== this.historyGeneration) return;
-      await this.saveData({settings: {...this.preferences, saveHistory: enabled}});
-      this.preferences.saveHistory = enabled;
+      this.history.configure(enabled);
       this.setHistoryIssue();
-      if (!keepSession && generation === this.historyGeneration) this.replaceHistory(history, true);
-    }, 'Could not change chat history mode. Existing history was left in place.');
+      if (!keepSession) this.replaceHistory(history, true);
+    }, 'Could not change chat history mode. Check the local history folder and Obsidian keychain.');
   }
   clearHistory() {
     // Invalidate earlier queued writes without clearing a new draft a second time.
     this.historyGeneration++;
     const clearing = this.queueWrite(async () => {
-      await this.getHistoryFile().clear();
+      await this.history.clear();
       this.setHistoryIssue();
     }, 'Could not fully clear chat history. Try again before assuming the saved copy is gone.');
     this.replaceHistory(emptyHistory(), true);
@@ -255,6 +285,12 @@ export default class ChatPlugin extends Plugin {
     return chats.find(c => c.id === this.data.currentByNote[path ?? '']) ??
       chats.sort((a, b) => b.updated - a.updated)[0] ?? newChat(path);
   }
+  async loadChat(chat: Chat) {
+    if (this.history.loaded(chat)) return;
+    try { await this.history.openChat(chat); }
+    catch { throw new Error('Could not open this encrypted conversation. The saved file was left in place.'); }
+    if (this.data.chats.includes(chat)) this.indexHistory();
+  }
   remember(chat: Chat) {
     if (chat.deleted) return;
     if (!this.data.chats.includes(chat)) this.data.chats.push(chat);
@@ -281,7 +317,7 @@ export default class ChatPlugin extends Plugin {
       else {
         chat.notePath = next + path.slice(oldPath.length);
         if (selected) this.data.currentByNote[chat.notePath] = chat.id;
-        for (const {edit} of chat.messages) if (edit?.path === path) edit.path = chat.notePath;
+        for (const {edit} of this.history.links(chat)) if (edit?.path === path) edit.path = chat.notePath;
       }
       changed = true;
     }
@@ -292,10 +328,15 @@ export default class ChatPlugin extends Plugin {
     const generation = this.historyGeneration;
     return this.queueWrite(async () => {
       try {
-        await this.saveData({settings: structuredClone(this.preferences)});
+        // Drafts and passage tracking must not rewrite the synced settings file.
+        const serialized = JSON.stringify(this.preferences);
+        if (serialized !== this.savedSettings) {
+          await this.saveData({settings: structuredClone(this.preferences)});
+          this.savedSettings = serialized;
+        }
       } finally {
         // A settings write error should not silently skip a pending draft.
-        if (generation === this.historyGeneration && this.preferences.saveHistory && !this.historyBlocked)
+        if (generation === this.historyGeneration && this.history.enabled && !this.historyBlocked)
           await this.saveArchive();
       }
     }, 'ChatGPT could not save the chat settings or history.');
@@ -353,14 +394,14 @@ export default class ChatPlugin extends Plugin {
     this.linkedMessages.clear();
     for (const chat of this.data.chats) {
       if (chat.deleted || !chat.notePath) continue;
-      for (const message of chat.messages) {
+      for (const message of this.history.links(chat)) {
         const edit = message.edit;
         if (edit?.tracking) this.latestEdits.set(edit.path, edit);
         this.indexMessage(chat.notePath, message);
       }
     }
   }
-  indexMessage(path: string, message: Message, source?: NoteSnapshot) {
+  indexMessage(path: string, message: Pick<Message, 'edit' | 'citations'>, source?: NoteSnapshot) {
     // Undone edits need to stay indexed so Redo can reattach their links,
     // including when a saved chat is reopened between Undo and Redo.
     if (!message.citations?.length && !message.edit) return;
@@ -377,7 +418,7 @@ export default class ChatPlugin extends Plugin {
     if (!messages) this.linkedMessages.set(path, messages = new Set());
     messages.add(message);
   }
-  private messageTargets(message: Message) {
+  private messageTargets(message: Pick<Message, 'edit' | 'citations'>) {
     const targets = message.citations?.map(c => c.target).filter(Boolean) ?? [];
     if (message.edit?.targets) targets.push(...message.edit.targets);
     return targets;
@@ -400,7 +441,7 @@ export default class ChatPlugin extends Plugin {
     if (this.trackingTimer === undefined) return;
     window.clearTimeout(this.trackingTimer);
     this.trackingTimer = undefined;
-    if (this.preferences.saveHistory) void this.save();
+    if (this.history.enabled) void this.save();
   }
   private refreshEdits() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW))
@@ -446,7 +487,7 @@ export default class ChatPlugin extends Plugin {
       void this.save();
       return;
     }
-    if (this.preferences.saveHistory) {
+    if (this.history.enabled) {
       window.clearTimeout(this.trackingTimer);
       this.trackingTimer = window.setTimeout(() => this.flushTracking(), 800);
     }
@@ -548,6 +589,8 @@ class Preferences extends PluginSettingTab {
   hide() { this.unsubscribe?.(); }
   private rows(): PreferenceRow[] {
     const plugin = this.plugin, blocked = plugin.historyBlocked;
+    const history = plugin.history;
+    const size = history.bytes < 1024 * 1024 ? Math.ceil(history.bytes / 1024) + ' KB' : (history.bytes / 1048576).toFixed(1) + ' MB';
     return [
       ...accountSettings(plugin), ...modelSettings(plugin),
       {
@@ -572,17 +615,40 @@ class Preferences extends PluginSettingTab {
         },
       }, {
         name: 'Chat history',
-        desc: blocked ? plugin.historyWarning + ' New chats will disappear when the plugin reloads. The existing archive is untouched.'
-          : plugin.historyWarning || 'Session only keeps new chats in memory. Saved history is encrypted on disk. Switching modes closes the current chats. Turning saving off keeps previously saved chats.',
+        desc: plugin.historyWarning || 'Save encrypted chats for this vault outside the synced folder. Each device has its own history. Switching modes closes current chats. Turning saving off keeps saved chats.',
         render: row => {
           row.settingEl.addClass('cg-stacked-control');
-          row.addDropdown(d => d.addOptions({session: 'Session only', saved: blocked ? 'Saving blocked' : 'Save on this vault'})
-            .setValue(plugin.preferences.saveHistory ? 'saved' : 'session')
+          row.addDropdown(d => d.addOptions({session: 'Session only', saved: 'Save on this device'})
+            .setValue(history.enabled ? 'saved' : 'session')
             .onChange(value => { void plugin.setSaveHistory(value === 'saved').then(() => this.refresh(), () => this.refresh()); }));
+          if (history.enabled && !blocked) row.addButton(b => b.setButtonText('Open history folder').onClick(async () => {
+            try {
+              if (await shell.openPath(history.directory)) new Notice('Could not open the history folder.');
+            } catch { new Notice('Could not open the history folder.'); }
+          }));
+        },
+      }, {
+        name: 'Keep chat history',
+        desc: 'Applies to saved chats on this device, even when saving is off. Age is measured from the last message or draft change.',
+        render: row => {
+          row.settingEl.addClass('cg-stacked-control');
+          row.addDropdown(d => d.addOptions(retentionOptions).setValue(history.retention).onChange(value => {
+            d.setValue(history.retention);
+            const apply = () => { void plugin.setRetention(value as Retention).then(() => this.refresh(), () => this.refresh()); };
+            if (value === 'forever') return apply();
+            dialog(plugin, 'Change chat retention?', (body, modal) => {
+              body.createEl('p', {text: 'Saved chats older than ' + retentionOptions[value as Retention] +
+                ' will be permanently deleted on this device now and during daily cleanup. Edits to notes will stay.'});
+              const actions = body.createDiv({cls: 'cg-stacked-actions'});
+              button(actions, 'Change retention', () => { modal.close(); apply(); }, undefined, 'cg-danger');
+              button(actions, 'Cancel', () => modal.close(), undefined, 'cg-outline');
+            });
+          }));
         },
       }, {
         name: 'Clear chat history',
-        desc: 'Remove current and saved conversations, drafts, and edit cards. Keeps notes, settings, and sign-in. Does not remove existing backups or provider data.',
+        desc: (history.enabled && !blocked ? 'Encrypted storage: ' + size + '. ' : '') +
+          'Remove current and saved chats for this vault on this device. Keeps notes, settings, sign-in, and chats on other devices.',
         render(row) { row.addButton(b => b.setButtonText('Clear history…').onClick(() => confirmClearHistory(plugin))); },
       }, {
         name: 'ChatGPT sidebar', aliases: ['Open chat'],

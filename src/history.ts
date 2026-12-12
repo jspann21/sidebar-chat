@@ -1,92 +1,293 @@
 import {createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID} from 'node:crypto';
-import {open, readFile, readdir, rename, unlink} from 'node:fs/promises';
-import {basename, dirname, join} from 'node:path';
-import type {Saved} from './state';
+import {mkdir, open, readFile, readdir, rename, unlink} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {isAbsolute, join} from 'node:path';
+import lockfile from 'proper-lockfile';
+import type {App} from 'obsidian';
+import type {Chat, Message, Saved} from './state';
 
 export type ChatHistory = Pick<Saved, 'chats' | 'currentByNote'>;
 export const emptyHistory = (): ChatHistory => ({chats: [], currentByNote: {}});
 export class HistoryKeyUnavailable extends Error {}
-const magic = Buffer.from('CGH!');
-const name = (id: Buffer) => 'cg-history-' + id.toString('hex');
-type Keychain = {getSecret(id: string): string | null; setSecret(id: string, value: string): void};
+export const retentionOptions = {forever: 'Forever', year: '1 year', quarter: '90 days', month: '30 days'};
+export type Retention = keyof typeof retentionOptions;
+const localKey = 'sidebar-chat-history';
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+type LocalSettings = {id: string; enabled: boolean; retention: Retention};
+type Summary = Omit<Chat, 'messages' | 'draft'>;
+type Link = Pick<Message, 'citations' | 'edit'> & {position: number};
+type Entry = {summary: Summary; preview?: string; links: Link[]; file: string; bytes: number};
+type Index = {entries: Entry[]; currentByNote: Record<string, string>};
+type Transcript = Pick<Chat, 'id' | 'draft' | 'messages'>;
 
-function isMissing(e: unknown) { return (e as NodeJS.ErrnoException)?.code === 'ENOENT'; }
-function fingerprint(raw: Buffer | undefined) { return raw ? createHash('sha256').update(raw).digest('hex') : null; }
+export function expired(chat: Summary, retention: Retention, now: number) {
+  if (retention === 'forever') return false;
+  const days = {year: 365, quarter: 90, month: 30}[retention];
+  return chat.updated <= now - days * 86_400_000;
+}
 
-export class HistoryFile {
-  // undefined before the first load; null after observing an absent archive.
-  private revision?: string | null;
-  constructor(private file: string, private keys: Keychain, private flushKeychain: () => void) {}
-  private async read() {
-    try { return await readFile(this.file); }
-    catch (e) { if (!isMissing(e)) throw e; return undefined; }
+export function removeChats(history: ChatHistory, removed: Set<string>) {
+  history.chats = history.chats.filter(chat => !removed.has(chat.id));
+  for (const [path, id] of Object.entries(history.currentByNote))
+    if (removed.has(id)) delete history.currentByNote[path];
+}
+
+function fingerprint(raw: Buffer | undefined) {
+  return raw ? createHash('sha256').update(raw).digest('hex') : null;
+}
+async function remove(file: string) {
+  try { await unlink(file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+}
+async function writeNew(path: string, bytes: Buffer) {
+  const handle = await open(path, 'wx', 0o600);
+  try { await handle.writeFile(bytes); await handle.sync(); }
+  finally { await handle.close(); }
+}
+
+// Keep live passage anchors in the index. Only the reversible edit needs its
+// original text here, so native editor undo works even with the sidebar closed.
+function linksFor(messages: Message[]) {
+  const links: Link[] = [];
+  messages.forEach(({edit, citations}, position) => {
+    if (!edit && !citations?.length) return;
+    links.push({position, citations, edit: edit && !edit.tracking
+      ? {...edit, before: '', after: '', passages: undefined} : edit});
+  });
+  return links;
+}
+
+export class HistoryStore {
+  private local: LocalSettings;
+  private revision: string | null = null;
+  private entries = new Map<string, Entry>();
+  private deferred = new WeakMap<Chat, Entry>();
+  private dirty = new Set<Chat>();
+  private indexHash?: string;
+  private indexBytes = 0;
+  private cleanup = new Set<string>();
+  private keyHash?: string;
+  constructor(private app: Pick<App, 'loadLocalStorage' | 'saveLocalStorage' | 'secretStorage'>,
+    private flush: () => void) {
+    const local = app.loadLocalStorage(localKey) as LocalSettings | null;
+    this.local = local ? {id: local.id, enabled: local.enabled === true,
+      retention: Object.hasOwn(retentionOptions, local.retention) ? local.retention : 'forever'}
+      : {id: randomUUID(), enabled: false, retention: 'forever'};
   }
-  private key(id: Buffer) {
-    const value = this.keys.getSecret(name(id));
-    if (!value || !/^[a-f0-9]{64}$/.test(value)) throw new HistoryKeyUnavailable('Chat history key is unavailable.');
-    return Buffer.from(value, 'hex');
+  get enabled() { return this.local.enabled; }
+  get retention() { return this.local.retention; }
+  get bytes() {
+    let size = this.indexBytes;
+    for (const entry of this.entries.values()) size += entry.bytes;
+    return size;
   }
-  private header(raw: Buffer) {
-    if (raw.length < 48 || !raw.subarray(0, 4).equals(magic)) throw new Error('Unrecognized chat history file.');
-    return raw.subarray(0, 20);
+  get directory() {
+    const id = this.local.id;
+    if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid history ID.');
+    const base = process.platform === 'win32' ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Sidebar Chat')
+      : process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support', 'Sidebar Chat')
+      : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'sidebar-chat');
+    if (!isAbsolute(base)) throw new Error('Invalid local storage folder.');
+    return join(base, 'history', id);
   }
-  private decode(raw: Buffer): ChatHistory {
-    const header = this.header(raw);
-    const decipher = createDecipheriv('aes-256-gcm', this.key(header.subarray(4)), raw.subarray(20, 32));
-    decipher.setAAD(header);
-    decipher.setAuthTag(raw.subarray(32, 48));
-    const value = JSON.parse(Buffer.concat([decipher.update(raw.subarray(48)), decipher.final()]).toString('utf8')) as ChatHistory;
-    if (!Array.isArray(value.chats) || !value.currentByNote || typeof value.currentByNote !== 'object')
-      throw new Error('Invalid chat history.');
-    return value;
+  configure(enabled: boolean, retention = this.retention) {
+    const next = {...this.local, enabled, retention};
+    this.app.saveLocalStorage(localKey, next);
+    this.flush();
+    this.local = next;
   }
-  async load() {
-    const raw = await this.read();
-    const history = raw ? this.decode(raw) : undefined;
-    this.revision = fingerprint(raw);
-    return history;
+  private key(create = false) {
+    const name = 'cg-history-' + this.local.id;
+    let value = this.app.secretStorage.getSecret(name);
+    if (value == null && create) {
+      this.app.secretStorage.setSecret(name, randomBytes(32).toString('hex'));
+      this.flush();
+      value = this.app.secretStorage.getSecret(name);
+    }
+    if (!value || !/^[a-f0-9]{64}$/.test(value)) throw new HistoryKeyUnavailable();
+    const key = Buffer.from(value, 'hex');
+    const hash = fingerprint(key);
+    if (this.keyHash && this.keyHash !== hash) throw new HistoryKeyUnavailable();
+    return key;
+  }
+  private seal(key: Buffer, file: string, json: string) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    cipher.setAAD(Buffer.from(file));
+    const data = Buffer.concat([cipher.update(json, 'utf8'), cipher.final()]);
+    return Buffer.concat([nonce, cipher.getAuthTag(), data]);
+  }
+  private decode(key: Buffer, file: string, raw: Buffer) {
+    const cipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12));
+    cipher.setAAD(Buffer.from(file));
+    cipher.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([cipher.update(raw.subarray(28)), cipher.final()]);
+  }
+  private async readIndex() {
+    try { return await readFile(join(this.directory, 'index.enc')); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; return undefined; }
+  }
+  private async locked<T>(action: (check: () => void) => Promise<T>) {
+    await mkdir(this.directory, {recursive: true, mode: 0o700});
+    let compromised = false;
+    const release = await lockfile.lock(this.directory, {
+      stale: 30_000, retries: 0, onCompromised: () => { compromised = true; },
+    });
+    try {
+      return await action(() => { if (compromised) throw new Error('History lock lost.'); });
+    } finally { await release(); }
+  }
+  private async files() {
+    return (await readdir(this.directory)).filter(file =>
+      (file.endsWith('.enc') || file.endsWith('.tmp')) && uuid.test(file.slice(0, -4)));
+  }
+  private async clean() {
+    for (const file of this.cleanup) {
+      await remove(join(this.directory, file));
+      this.cleanup.delete(file);
+    }
+  }
+  async load(): Promise<ChatHistory> {
+    return this.locked(async check => {
+      const raw = await this.readIndex();
+      const files = await this.files();
+      if (!raw && files.some(file => file.endsWith('.enc'))) throw new Error('Missing history index.');
+      this.keyHash = undefined;
+      const key = this.key(!raw);
+      const json = raw && this.decode(key, 'index.enc', raw);
+      const index: Index = json ? JSON.parse(json.toString('utf8')) as Index : {entries: [], currentByNote: {}};
+      const entries = new Map<string, Entry>();
+      const chats: Chat[] = [];
+      const referenced = new Set<string>();
+      for (const entry of index.entries) {
+        const {summary, file} = entry;
+        if (!uuid.test(summary.id) || entries.has(summary.id) || !file.endsWith('.enc') ||
+            !uuid.test(file.slice(0, -4)) || referenced.has(file) || !Number.isFinite(summary.updated))
+          throw new Error('Invalid history index.');
+        const chat = {...summary, messages: []};
+        this.deferred.set(chat, entry);
+        chats.push(chat);
+        entries.set(chat.id, entry);
+        referenced.add(file);
+      }
+      check();
+      this.keyHash = fingerprint(key) ?? undefined;
+      this.entries = entries;
+      this.dirty.clear();
+      this.indexHash = json ? fingerprint(json) ?? undefined : undefined;
+      this.revision = fingerprint(raw);
+      this.indexBytes = raw?.length ?? 0;
+      this.cleanup = new Set(files.filter(file => !referenced.has(file)));
+      await this.clean();
+      return {chats, currentByNote: index.currentByNote};
+    });
+  }
+  loaded(chat: Chat) { return !this.deferred.has(chat); }
+  label(chat: Chat) {
+    return this.deferred.get(chat)?.preview || (chat.messages.length ? chat.title : chat.draft?.trim().slice(0, 60) || chat.title);
+  }
+  links(chat: Chat) { return this.deferred.get(chat)?.links ?? chat.messages; }
+  changed(chat: Chat) {
+    if (this.enabled && this.loaded(chat)) this.dirty.add(chat);
+  }
+  async openChat(chat: Chat) {
+    const entry = this.deferred.get(chat);
+    if (!entry) return;
+    const raw = await readFile(join(this.directory, entry.file));
+    const body = JSON.parse(this.decode(this.key(), entry.file, raw).toString('utf8')) as Transcript;
+    if (body.id !== chat.id || !Array.isArray(body.messages)) throw new Error('Invalid conversation.');
+    if (!this.deferred.has(chat)) return;
+    for (const {position, citations, edit} of entry.links) {
+      const message = body.messages[position];
+      message.citations = citations;
+      if (edit && message.edit) {
+        const {status, targets, tracking} = edit;
+        Object.assign(message.edit, {status, targets, tracking, path: chat.notePath});
+      }
+    }
+    chat.draft = body.draft;
+    chat.messages = body.messages;
+    this.deferred.delete(chat);
   }
   async save(history: ChatHistory) {
-    const old = await this.read();
-    const revision = fingerprint(old);
-    // If another copy appeared or changed since load, do not overwrite it with stale in-memory history.
-    if (this.revision !== undefined && this.revision !== revision) throw new Error('Chat history changed on disk.');
-    if (this.revision === undefined && old) this.decode(old);
-    if (!old && !history.chats.length) return;
-    const id = old ? this.header(old).subarray(4) : randomBytes(16);
-    if (!old) {
-      this.keys.setSecret(name(id), randomBytes(32).toString('hex'));
-      // Persist the desktop keychain entry before saving the archive that uses it.
-      this.flushKeychain();
+    // Snapshot before the first await. A new edit during I/O belongs to the next save.
+    const dirty = this.dirty;
+    const writes = new Map<string, string>();
+    const entries = new Map<string, Entry>();
+    const obsolete = new Set(this.entries.keys());
+    for (const chat of history.chats) {
+      const previous = this.entries.get(chat.id);
+      const {messages, draft, ...summary} = chat;
+      let location: Pick<Entry, 'file' | 'bytes'>;
+      if (!previous || dirty.has(chat)) {
+        if (!this.loaded(chat)) throw new Error('Conversation has not been opened.');
+        const json = JSON.stringify({id: chat.id, messages, draft});
+        location = {file: randomUUID() + '.enc', bytes: Buffer.byteLength(json) + 28};
+        writes.set(location.file, json);
+      } else {
+        location = {file: previous.file, bytes: previous.bytes};
+        obsolete.delete(chat.id);
+      }
+      const deferred = this.deferred.get(chat);
+      entries.set(chat.id, {summary, ...location, preview: deferred?.preview ?? (messages.length ? undefined : draft?.trim().slice(0, 60)),
+        links: deferred?.links ?? linksFor(messages)});
     }
-    const header = Buffer.concat([magic, id]);
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.key(id), nonce);
-    cipher.setAAD(header);
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify(history), 'utf8'), cipher.final()]);
-    const archive = Buffer.concat([header, nonce, cipher.getAuthTag(), encrypted]);
-    const tmp = this.file + '.' + randomUUID() + '.tmp';
+    const index = JSON.stringify({entries: [...entries.values()], currentByNote: history.currentByNote});
+    const hash = fingerprint(Buffer.from(index));
+    this.dirty = new Set();
     try {
-      const file = await open(tmp, 'wx', 0o600);
-      try { await file.writeFile(archive); await file.sync(); }
-      finally { await file.close(); }
-      if (fingerprint(await this.read()) !== revision) throw new Error('Chat history changed on disk.');
-      await rename(tmp, this.file);
-      this.revision = fingerprint(archive);
-    } finally {
-      await unlink(tmp).catch(e => { if (!isMissing(e)) throw e; });
+      if (hash === this.indexHash && !this.cleanup.size) return;
+      await this.locked(async check => {
+        if (fingerprint(await this.readIndex()) !== this.revision) throw new Error('History changed on disk.');
+        const key = this.key(this.revision === null);
+        this.keyHash = fingerprint(key) ?? undefined;
+        // An interrupted first save must still leave a valid index to recover from.
+        if (this.revision === null && writes.size) {
+          const empty = this.seal(key, 'index.enc', JSON.stringify({entries: [], currentByNote: {}}));
+          await this.publish(empty, check);
+        }
+        // The encrypted index is the commit point. Never overwrite the last
+        // good transcript before the new index has been safely installed.
+        for (const [file, json] of writes) {
+          this.cleanup.add(file);
+          await writeNew(join(this.directory, file), this.seal(key, file, json));
+        }
+        const archive = this.seal(key, 'index.enc', index);
+        await this.publish(archive, check);
+        for (const file of writes.keys()) this.cleanup.delete(file);
+        for (const id of obsolete) this.cleanup.add(this.entries.get(id)!.file);
+        this.entries = entries;
+        this.indexHash = hash ?? undefined;
+        await this.clean();
+      });
+    } catch (error) {
+      for (const chat of dirty) this.dirty.add(chat);
+      throw error;
     }
   }
+  private async publish(archive: Buffer, check: () => void) {
+    const tmp = randomUUID() + '.tmp';
+    this.cleanup.add(tmp);
+    await writeNew(join(this.directory, tmp), archive);
+    if (fingerprint(await this.readIndex()) !== this.revision) throw new Error('History changed on disk.');
+    check();
+    await rename(join(this.directory, tmp), join(this.directory, 'index.enc'));
+    this.cleanup.delete(tmp);
+    this.revision = fingerprint(archive);
+    this.indexBytes = archive.length;
+  }
   async clear() {
-    try { await unlink(this.file); } catch (e) { if (!isMissing(e)) throw e; }
-    this.revision = null;
-    // An interrupted write can leave an encrypted temporary archive. Clear those copies too.
-    const dir = dirname(this.file);
-    const prefix = basename(this.file) + '.';
-    for (const entry of await readdir(dir, {withFileTypes: true})) {
-      if (!entry.isFile() || !entry.name.startsWith(prefix) ||
-          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/.test(entry.name.slice(prefix.length))) continue;
-      try { await unlink(join(dir, entry.name)); } catch (e) { if (!isMissing(e)) throw e; }
-    }
+    if (!this.app.loadLocalStorage(localKey)) return;
+    await this.locked(async check => {
+      this.cleanup = new Set(await this.files());
+      check();
+      await this.clean();
+      await remove(join(this.directory, 'index.enc'));
+      this.keyHash = undefined;
+      this.revision = null;
+      this.indexHash = undefined;
+      this.indexBytes = 0;
+      this.entries.clear();
+      this.dirty.clear();
+    });
   }
 }

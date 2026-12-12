@@ -325,19 +325,19 @@ export const helpRows: PreferenceRow[] = [
   }},
   {name: 'Start a chat', desc: 'Choose a model below the draft or set a default in plugin settings. Open a Markdown note, highlight a passage, then ask a question or describe an edit. Type @ to attach another note.'},
   {name: 'What gets sent', desc: 'Each message includes the open note, your selection, the chat transcript, and attached sources. OpenAI transcribes voice clips.'},
-  {name: 'Save conversations', desc: 'Chats stay in memory by default. To keep an encrypted copy on disk, choose Save on this vault under Chat history.'},
+  {name: 'Save conversations', desc: 'Chats stay in memory by default. Choose Save on this device under Chat history to keep encrypted chats outside the vault. Set how long to keep them on each device.'},
   {name: 'Review edits', desc: 'Turn off Apply edits automatically to review each proposal. You can allow edits for the vault or the current chat, or deny a proposal. Undo and Redo work for the latest chat edit in each note. Typing elsewhere is fine. Editing a passage in that change removes both actions.'},
   {name: 'API access', desc: 'Dictation requires a connection that allows API billing.',
     render: row => usageLink(row.descEl, 'OpenAI API documentation ↗', 'https://developers.openai.com/api/docs')},
 ];
 
 export function clearHistoryPanel(plugin: ChatPlugin, {body, footer, close}: SidebarPanel) {
-  body.createEl('p', {cls: 'cg-panel-description', text: 'This permanently removes your chats. Edits you’ve already made to notes will stay.'});
+  body.createEl('p', {cls: 'cg-panel-description', text: 'This permanently removes chats for this vault on this device. Edits to notes and chats on other devices will stay.'});
   addClearActions(plugin, footer, close);
 }
 export function confirmClearHistory(plugin: ChatPlugin) {
   return dialog(plugin, 'Clear all chat history?', (body, modal) => {
-    body.createEl('p', {text: 'This permanently removes your chats. Edits you’ve already made to notes will stay.'});
+    body.createEl('p', {text: 'This permanently removes chats for this vault on this device. Edits to notes and chats on other devices will stay.'});
     addClearActions(plugin, body.createDiv(), () => modal.close());
   });
 }

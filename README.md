@@ -11,6 +11,7 @@
   &nbsp;·&nbsp; <a href="#settings">Settings</a>
   &nbsp;·&nbsp; <a href="#security-and-storage">Security and storage</a>
   &nbsp;·&nbsp; <a href="#troubleshooting">Troubleshooting</a>
+  &nbsp;·&nbsp; <a href="#changelog">Changelog</a>
 </p>
 
 <p align="center"><strong>Just sign in with your ChatGPT account.</strong><br>
@@ -64,7 +65,7 @@ For updates, open **Settings → Community plugins → Check for updates** and u
 2. Extract the ZIP contents directly into `.obsidian/plugins/sidebar-chat/` inside your vault. Create the folder if needed. If you use a custom configuration folder, substitute its name for `.obsidian`.
 3. In **Settings → Community plugins**, turn on community plugins, refresh the installed plugins list, and enable **Sidebar Chat**.
 
-For manual updates, disable Sidebar Chat, replace the distributed files, then re-enable it. Keep `data.json` and `history.enc` to preserve settings and saved chats.
+For manual updates, disable Sidebar Chat, replace the distributed files, then re-enable it. Keep `data.json` for your settings. If you used the earlier vault-based history, [read about existing chats](#saving-chats) before updating.
 
 <details>
 <summary>Check the folder and first launch</summary>
@@ -335,17 +336,23 @@ Each note remembers its last chat. **New chat** starts another. Switching notes 
 
 ### Saving chats
 
-Choose **Chat history** in vault settings. **Switching modes closes current chats.** Copy any session-only content you want to keep first.
+Choose **Settings → Sidebar Chat → Chat history** on each computer. **Switching modes closes current chats.** Copy any session-only content you want to keep first.
 
 | Mode | What happens |
 | --- | --- |
 | **Session only** (default) | Chats, drafts, and edit cards stay in memory until the plugin unloads or Obsidian restarts. |
-| **Save on this vault** | Opens the saved archive and encrypts history on disk. Turning saving off leaves the archive in place. |
+| **Save on this device** | Saves encrypted conversations for this vault on this computer. Turning saving off leaves saved chats in place. |
+
+**Keep chat history** defaults to **Forever**. Choose **1 year** (365 days), **90 days**, or **30 days** to remove old conversations automatically. The clock starts at the last message or draft change. After confirmation, cleanup runs immediately, at startup, and daily while the plugin runs. It still applies to saved chats in Session only mode. Removing a chat also removes its Undo and Redo actions. Edits stay in the note.
+
+**Using Syncthing or another vault sync tool?** Each computer starts in Session only mode. Enable saving separately on each one. Signing in to ChatGPT does not transfer history. With saving enabled, settings show storage usage and **Open history folder**.
+
+**Existing chats from earlier versions** remain encrypted in `history.enc` in the plugin folder. This version leaves that file untouched and starts a separate history. Before upgrading, copy any conversations you need from the original computer. Vault sync may still copy the old file.
 
 <details>
 <summary>Find chats or clear all history</summary>
 
-Choose **Clear chat history** in vault settings or **Gear → Help → Clear chat history**. Confirm to remove current and saved chats, drafts, and edit cards. This keeps note edits, settings, and sign-in. Backups, synced copies, and provider records are separate.
+Choose **Clear chat history** in vault settings or **Gear → Help → Clear chat history**. Confirm to remove current and saved chats, drafts, and edit cards for this vault on this device. Note edits, settings, sign-in, other devices, backups, and provider records are unaffected.
 
 | Previous chats | Clear history |
 | --- | --- |
@@ -395,18 +402,27 @@ The plugin uses local files and Obsidian’s keychain. There’s no SQL or plugi
 
 - **Note picker** — Typing `@` searches Markdown file paths locally. The picker reads the active note’s headings and sends an attached note’s contents only with your message.
 - **Clipboard** — Copy buttons write the selected reply or code to your clipboard. The plugin never reads the clipboard in the background.
-- **Desktop file access** — The plugin uses Node.js to lock and encrypt sign-in files outside the vault and to replace the optional encrypted history file safely inside it. The sign-in helper opens the OpenAI authorization page through Electron.
+- **Desktop file access** — The plugin uses Node.js to encrypt sign-in data and optional chat history outside the vault so vault sync won't copy them to other devices. Electron opens the OpenAI authorization page and the local history folder when requested.
 
 | Location | Contents |
 | --- | --- |
 | `data.json` | **Plaintext** settings, model choices, custom instructions, and skills. If you link an API key, this file records only the name of its Obsidian keychain entry. |
-| `history.enc` | Optional **AES-256-GCM** archive of chats, drafts, note paths, passage positions and hashes, edit text, filenames, and chat preferences. Replies can include note text. The plugin checks for conflicts before replacing the archive. |
+| Local history folder | **AES-256-GCM** encrypts each conversation and draft in a separate file. The encrypted index stores titles, draft previews, note paths, chat preferences, passage links, and the latest reversible edits. The sidebar loads transcripts as you open them. Replies and edits can contain note text. |
+| Obsidian local storage | The history folder ID, saving mode, and retention period for each vault on this device. |
 | Obsidian keychain | The optional API key itself and separate encryption keys for history and ChatGPT credentials. Internal keys can’t serve as API keys. |
-| Markdown notes | Edits become ordinary note text. History encryption covers only the archive. |
+| Markdown notes | Edits become ordinary note text. History encryption covers only chat data. |
 
 Keep passwords and API keys out of notes, prompts, custom instructions, and skills. The plugin treats anything you paste there as ordinary text.
 
-`data.json` and `history.enc` live in `.obsidian/plugins/sidebar-chat/` by default. An unlocked Obsidian session with the matching key can read saved chats. Copying the archive alone leaves the key behind.
+`data.json` lives in `.obsidian/plugins/sidebar-chat/` by default. Each vault gets a randomly named folder under the following location.
+
+| System | History location |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Sidebar Chat\history\` |
+| macOS | `~/Library/Application Support/Sidebar Chat/history/` |
+| Linux | `$XDG_DATA_HOME/sidebar-chat/history/` or `~/.local/share/sidebar-chat/history/` |
+
+A vault backup excludes this history. An unlocked Obsidian session with the matching key can read saved chats. Copying the files alone leaves the key behind. Use **Clear chat history** before uninstalling if you want the local files removed.
 
 <details>
 <summary>Where ChatGPT sign-in data lives</summary>
@@ -424,8 +440,33 @@ Outside the vault, `.config/sidebar-chat/<installation-id>/` in your home direct
 | No web sources | Check [Web search](#web-search) and model support. The model decides whether to search. |
 | Microphone disabled | Choose a connection with API access and allow microphone use. |
 | Stale edit, missing Undo, or crossed-out link | Check the [passage](#passage-links-after-edits) and request a fresh edit or citation. |
-| Missing history key or unreadable archive | The archive stays intact. Copy session-only chats before reloading. Restore the matching keychain and archive together. |
-| History won’t save | Keep the session open, copy unsaved messages, and check permissions and sync conflicts. |
+| Missing history key or unreadable file | Copy session-only chats before reloading. Restore the matching local history files and Obsidian keychain together. |
+| History won’t save | Keep the session open, copy unsaved messages, and check free space and permissions in the local history folder. |
+
+## Changelog
+
+### 1.0.3
+
+**Sync your notes and keep chats on each computer.** If you sync your vault with Syncthing, Obsidian Sync, or another tool, you can now save chats on your laptop without needing your desktop’s encryption key. New chat files live outside the vault. Clearing chats on one computer leaves the other computer’s history alone.
+
+**Before updating**, copy any older chats you want to keep from the computer where you saved them. This version starts fresh and leaves the old encrypted `history.enc` file untouched. Your sync tool may still copy that old file.
+
+- Choose **Settings → Sidebar Chat → Chat history → Save on this device** on each computer. **Session only** is the default.
+- Keep saved chats **Forever** by default, or confirm automatic deletion after **1 year**, **90 days**, or **30 days** since the last message or draft change.
+- Check storage usage and open the history folder from settings. Each chat has its own encrypted file, so saving a draft no longer rewrites every conversation.
+- Reopen a saved chat to use its passage links and Undo or Redo for the latest eligible edit. Unrelated typing stays in place.
+
+### 1.0.2
+
+Obsidian installs the three plugin files directly. The manual ZIP is available separately from the installation guide.
+
+### 1.0.1
+
+Added a guide to reporting problems, testing changes, and contributing to Sidebar Chat.
+
+### 1.0.0
+
+The first release brought ChatGPT to the Obsidian sidebar with note questions, web search, passage links, and reviewable edits.
 
 ## Credits and licensing
 
@@ -448,6 +489,6 @@ The build checks types and bundles the sidebar and its isolated account process 
 
 - **Locally** run `python scripts/package.py` with Python 3 after the build.
 - **On GitHub** open **Actions → Build plugin → Run workflow** to build and download `sidebar-chat.zip` without publishing.
-- **To publish a release** update the version in `manifest.json`, commit it, and push a matching tag such as `1.0.2`. GitHub Actions verifies the ZIP, publishes its `main.js`, `manifest.json`, and `styles.css` as the **Latest** release for Obsidian, then deploys the same ZIP to GitHub Pages for manual installs.
+- **To publish a release** update `manifest.json` and add a matching version heading such as `### 1.0.3` under [Changelog](#changelog). Commit both changes and push the matching tag. GitHub Actions uses that entry for the release notes, publishes `main.js`, `manifest.json`, and `styles.css` for Obsidian, then deploys the verified ZIP to GitHub Pages.
 
 [Back to features](#features) · [Install](#install) · [Settings](#settings) · [Security and storage](#security-and-storage)

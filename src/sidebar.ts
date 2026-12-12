@@ -143,7 +143,7 @@ export class Sidebar extends ItemView {
       this.syncNote();
       if (this.pending || this.voice || this.chat.messages.length || this.input.value || this.files.length || this.chat.webSearch !== undefined || this.chat.model || this.chat.planModel || this.enabledSkills.size) {
         const fresh = this.plugin.data.chats.find(c => c !== this.chat && c.notePath === this.boundPath && !c.deleted &&
-          !c.messages.length && !c.draft && c.webSearch === undefined && !c.model && !c.planModel && !c.skills?.length && !this.chatFiles.get(c.id)?.length) ?? newChat(this.boundPath);
+          this.plugin.history.loaded(c) && !c.messages.length && !c.draft && c.webSearch === undefined && !c.model && !c.planModel && !c.skills?.length && !this.chatFiles.get(c.id)?.length) ?? newChat(this.boundPath);
         this.plugin.remember(fresh); this.switchChat(fresh, true); void this.plugin.save();
       } else this.focusInput();
     }, 'square-pen');
@@ -241,7 +241,8 @@ export class Sidebar extends ItemView {
       }
     });
     this.input.value = this.chat.draft ?? '';
-    this.appearance(); this.resizeInput(); this.context(true); this.renderChat();
+    this.appearance(); this.resizeInput();
+    if (!this.loadTranscript(this.chat)) { this.context(true); this.renderChat(); }
     let inputWidth = this.input.clientWidth;
     const composerResize = new ResizeObserver(() => {
       if (this.input.clientWidth === inputWidth) return;
@@ -378,7 +379,7 @@ export class Sidebar extends ItemView {
     this.frame = window.requestAnimationFrame(() => { this.frame = 0; this.context(); });
   }
   private context(force = false) {
-    if (this.syncNote()) return;
+    if (this.syncNote() || !this.plugin.history.loaded(this.chat)) return;
     const view = this.plugin.noteView();
     const editable = view?.getMode() === 'source';
     this.panel.toggleClass('cg-note-editable', editable);
@@ -891,7 +892,7 @@ export class Sidebar extends ItemView {
       if (!chats.length && !this.plugin.historyBlocked) menu.createDiv({cls: 'cg-menu-note', text: 'No chats here yet.'});
       for (const chat of chats.sort((a, b) => b.updated - a.updated)) {
         const line = menu.createDiv({cls: 'cg-history-row'});
-        const name = chat.messages.length ? chat.title : chat.draft?.trim().slice(0, 60) || chat.title;
+        const name = this.plugin.history.label(chat);
         const open = this.row(line, name, () => {
           void this.openHistoryChat(chat).catch(error => new Notice((error as Error).message));
         }, chatAge(chat.updated));
@@ -905,6 +906,9 @@ export class Sidebar extends ItemView {
       this.row(menu, all ? (path ? 'Show current note only' : 'Show general chats') : 'Show all vault chats',
         () => this.history(anchor, !all), '', 'list-filter');
     });
+  }
+  busyWith(chat: Chat) {
+    return this.chat === chat && !!(this.pending || this.voice || this.recorder);
   }
   resetHistory() {
     starterCache.delete(this.plugin);
@@ -920,6 +924,8 @@ export class Sidebar extends ItemView {
   }
   private async openHistoryChat(chat: Chat) {
     const available = () => !this.closed && this.plugin.data.chats.includes(chat);
+    if (!available()) return;
+    await this.plugin.loadChat(chat);
     if (!available()) return;
     const ws = this.app.workspace;
     const path = chat.notePath;
@@ -954,6 +960,7 @@ export class Sidebar extends ItemView {
     const draft = this.input.value;
     if ((this.chat.draft ?? '') === draft) return;
     this.chat.draft = draft; this.chat.updated = Date.now();
+    this.plugin.history.changed(this.chat);
     this.plugin.remember(this.chat);
     window.clearTimeout(this.draftTimer);
     this.draftTimer = window.setTimeout(() => this.flushDraft(), 400);
@@ -974,6 +981,21 @@ export class Sidebar extends ItemView {
     return true;
   }
   private activeChat() { this.syncNote(); return this.chat; }
+  private loadTranscript(chat: Chat, focus = false) {
+    this.panel.inert = !this.plugin.history.loaded(chat);
+    if (!this.panel.inert) return false;
+    this.input.value = '';
+    this.thread.empty();
+    this.info('Opening chat…');
+    void this.plugin.loadChat(chat).then(() => {
+      if (!this.closed && this.chat === chat) this.switchChat(chat, focus);
+    }, error => {
+      if (this.closed || this.chat !== chat) return;
+      this.switchChat(newChat(this.boundPath));
+      this.failure(error);
+    });
+    return true;
+  }
   private switchChat(chat: Chat, focus = false) {
     this.closePanel?.(false);
     this.flushDraft();
@@ -983,6 +1005,7 @@ export class Sidebar extends ItemView {
     this.pickingFor = undefined; this.pending?.abort(); this.pending = undefined; this.activeCredentials = undefined;
     this.stopVoice(); this.dismiss();
     this.chat = chat; this.files = this.chatFiles.get(chat.id) ?? [];
+    if (this.loadTranscript(chat, focus)) return;
     this.restoreSkills();
     this.input.value = chat.draft ?? ''; this.resizeInput(); this.info(''); this.busy(false); this.context(true); this.renderChat();
     if (focus) this.focusInput();
@@ -1446,6 +1469,7 @@ export class Sidebar extends ItemView {
         this.followupPrompts.set(chat, parsed.suggestions);
       else this.followupPrompts.delete(chat);
       chat.messages.push(user, message);
+      this.plugin.history.changed(chat);
       replySaved = true;
       if (!prior.length) chat.title = replyTitle(message, prompt);
       chat.updated = Date.now();

@@ -1,6 +1,6 @@
 // Desktop APIs provided by the running Obsidian installation.
 declare module 'electron' {
-  export const shell: {openExternal(url: string): Promise<void>};
+  export const shell: {openExternal(url: string): Promise<void>; openPath(path: string): Promise<string>};
 }
 declare module '@electron/remote' {
   export function getCurrentWebContents(): {session: {flushStorageData(): void}};
