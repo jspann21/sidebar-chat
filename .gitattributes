@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.zip binary
+
+# Preserve the exact notice files distributed in the plugin ZIP.
+/THIRD-PARTY-NOTICES.txt -text diff
+/vendor/siwc/LICENSE -text diff
+/vendor/siwc/THIRD_PARTY_NOTICES.md -text diff
