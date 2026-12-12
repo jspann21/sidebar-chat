@@ -361,7 +361,7 @@ export async function revokeConnection(connection: StoredConnection): Promise<vo
   // Revoking the refresh token removes the renewable session. Do not also send
   // the access token after successful revocation of the same session.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    let retryable = false;
+    let retryable: boolean;
     try {
       const response = await fetchRemote(provider.revocation_endpoint, {
         method: "POST",
