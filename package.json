@@ -23,5 +23,10 @@
     "obsidian": "1.16.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.75.0"
+  },
+  "overrides": {
+    "@microsoft/eslint-plugin-sdl@1.1.0": {
+      "eslint-plugin-n": "17.24.0"
+    }
   }
 }
