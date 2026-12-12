@@ -69,11 +69,43 @@ jobs:
             manifest.json
             styles.css
             sidebar-chat.zip
-      - name: Publish release
+      - name: Prepare manual download
+        run: |
+          mkdir _site
+          cp sidebar-chat.zip _site/
+          cat > _site/index.html <<EOF
+          <!doctype html>
+          <html lang="en">
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Sidebar Chat for Obsidian</title>
+          <h1>Sidebar Chat for Obsidian</h1>
+          <p><a href="sidebar-chat.zip" download>Download Sidebar Chat $GITHUB_REF_NAME (ZIP)</a></p>
+          <p><a href="https://github.com/$GITHUB_REPOSITORY#install">Installation instructions</a></p>
+          </html>
+          EOF
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - name: Publish Obsidian release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" sidebar-chat.zip main.js manifest.json styles.css \
+          gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "Sidebar Chat v$GITHUB_REF_NAME" \
-            --notes 'Download **sidebar-chat.zip** below. Extract it into `.obsidian/plugins/sidebar-chat/` in your vault, then enable Sidebar Chat in Obsidian Desktop.'
+            --notes 'Install [Sidebar Chat through Obsidian](https://community.obsidian.md/plugins/sidebar-chat) or [download the latest manual ZIP](https://jspann21.github.io/sidebar-chat/sidebar-chat.zip). See the [installation instructions](https://github.com/jspann21/sidebar-chat#install).'
+
+  manual-download:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

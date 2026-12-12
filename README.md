@@ -3,7 +3,7 @@
 <p align="center">Ask about notes, check web sources, and edit Markdown in Obsidian.</p>
 
 <p align="center">
-  <a href="https://github.com/jspann21/sidebar-chat/releases/latest/download/sidebar-chat.zip"><strong>Download the plugin</strong></a>
+  <a href="https://jspann21.github.io/sidebar-chat/sidebar-chat.zip"><strong>Download the ZIP</strong></a>
   &nbsp;·&nbsp; <a href="#install">Install</a>
   &nbsp;·&nbsp; <a href="#sign-in-and-billing">Sign in</a>
   &nbsp;·&nbsp; <a href="#settings">Settings</a>
@@ -37,11 +37,11 @@ This independent plugin follows the [ChatGPT for Word](https://help.openai.com/e
 
 **Before you install** — This desktop plugin connects to OpenAI. Chat requires an eligible ChatGPT account or a paid API project. Dictation uses a separately billed API key. Sending a message shares the current note, including unsaved changes. Optional starters can share excerpts before you send. The plugin stores encrypted sign-in data outside your vault to keep it separate from synced notes. The bundled sign-in kit is [for noncommercial use](#credits-and-licensing). [Review data and storage](#security-and-storage).
 
-Requires Obsidian Desktop 1.11.4 or later. Once listed, open **Settings → Community plugins → Browse**, search for **Sidebar Chat**, then select **Install → Enable**.
+Requires Obsidian Desktop 1.11.4 or later. Open [Sidebar Chat in the community directory](https://community.obsidian.md/plugins/sidebar-chat) or search for **Sidebar Chat** under **Settings → Community plugins → Browse**. Select **Install → Enable**.
 
 For manual installation, follow these steps.
 
-1. Download [sidebar-chat.zip](https://github.com/jspann21/sidebar-chat/releases/latest/download/sidebar-chat.zip) from the [latest release](https://github.com/jspann21/sidebar-chat/releases/latest). The source code archives lack the built plugin.
+1. Download the latest [sidebar-chat.zip](https://jspann21.github.io/sidebar-chat/sidebar-chat.zip). GitHub’s source code archives lack the built plugin.
 2. Extract its contents into `.obsidian/plugins/sidebar-chat/` inside your vault. Create the folder if needed. Replace `.obsidian` with your custom configuration folder if you use one.
 3. In **Settings → Community plugins**, enable community plugins, refresh the list, and turn on **Sidebar Chat**.
 4. Click the ribbon’s chat bubble or run **Sidebar Chat: Open chat** from the command palette.
@@ -419,6 +419,6 @@ The build checks types and bundles the sidebar and its isolated account process 
 
 - **Locally** run `python scripts/package.py` with Python 3 after the build.
 - **On GitHub** open **Actions → Build plugin → Run workflow** to build and download `sidebar-chat.zip` without publishing.
-- **To publish a release** update the version in `manifest.json`, commit it, and push a matching tag such as `1.0.0`. GitHub Actions checks the tag, builds the ZIP and marks the release as **Latest**.
+- **To publish a release** update the version in `manifest.json`, commit it, and push a matching tag such as `1.0.2`. GitHub Actions verifies the ZIP, publishes its `main.js`, `manifest.json`, and `styles.css` as the **Latest** release for Obsidian, then deploys the same ZIP to GitHub Pages for manual installs.
 
 [Back to features](#features) · [Install](#install) · [Settings](#settings) · [Security and storage](#security-and-storage)
