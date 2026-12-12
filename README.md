@@ -3,8 +3,10 @@
 <p align="center">Ask about notes, check web sources, and edit Markdown in Obsidian.</p>
 
 <p align="center">
-  <a href="https://jspann21.github.io/sidebar-chat/sidebar-chat.zip"><strong>Download the ZIP</strong></a>
-  &nbsp;·&nbsp; <a href="#install">Install</a>
+  <a href="https://community.obsidian.md/plugins/sidebar-chat"><strong>Get it in Obsidian</strong></a>
+  &nbsp;·&nbsp; <a href="#install">Install guide</a>
+  &nbsp;·&nbsp; <a href="https://jspann21.github.io/sidebar-chat/sidebar-chat.zip">Manual ZIP</a>
+  &nbsp;·&nbsp; <a href="#screenshots">Screenshots</a>
   &nbsp;·&nbsp; <a href="#sign-in-and-billing">Sign in</a>
   &nbsp;·&nbsp; <a href="#settings">Settings</a>
   &nbsp;·&nbsp; <a href="#security-and-storage">Security and storage</a>
@@ -26,8 +28,17 @@ Chat, note edits, and web search count toward your ChatGPT usage limits. No API 
 | [Edit one or more passages](#edit-and-review), compare changes, and undo. | [Add notes or files](#attachments-and-dictation) or dictate a draft. |
 | [Resume a chat](#chats-and-history) for each note, with optional encrypted history. | [Choose a model](#model-and-thinking-effort), adjust reasoning, and reuse instructions. |
 
-<a href="docs/screenshots/web-in-progress.webp"><img src="docs/screenshots/web-in-progress.webp" width="100%" alt="A selected paragraph in Morning at Cedar Marsh alongside a Working timer, a Visit notes link and five web sources grouped into four domains."></a>
-<p align="center"><em>Live web sources in the sidebar. Screenshots show the running plugin with a sample vault and simulated replies. Click to enlarge.</em></p>
+## Screenshots
+
+Click any screenshot to enlarge it. These examples use a sample vault and simulated replies.
+
+<a href="docs/screenshots/live-search.webp"><img src="docs/screenshots/live-search.webp" width="100%" alt="Live web search shows five sources across four domains while ChatGPT works."></a>
+
+| Chat with a note | Review edits |
+| --- | --- |
+| <a href="docs/screenshots/note-citations.webp"><img src="docs/screenshots/note-citations.webp" width="450" alt="Clicking Visit notes highlights the passage about three herons."></a> | <a href="docs/screenshots/compare-edits.webp"><img src="docs/screenshots/compare-edits.webp" width="450" alt="Compare the original paragraph and the proposed rewrite before approving an edit."></a> |
+| **Attachments and skills** | **Model and thinking effort** |
+| <a href="docs/screenshots/attach-notes-and-skills.webp"><img src="docs/screenshots/attach-notes-and-skills.webp" width="450" alt="Attach Marsh route with @ and select the Field notes skill from the plus menu."></a> | <a href="docs/screenshots/choose-model-and-effort.webp"><img src="docs/screenshots/choose-model-and-effort.webp" width="450" alt="Choose a model for this chat and adjust its thinking effort."></a> |
 
 This independent plugin follows the [ChatGPT for Word](https://help.openai.com/en/articles/20001526-chatgpt-for-word) workflow. **It is not affiliated with, endorsed by, or maintained by OpenAI or Obsidian.**
 
@@ -37,14 +48,23 @@ This independent plugin follows the [ChatGPT for Word](https://help.openai.com/e
 
 **Before you install** — This desktop plugin connects to OpenAI. Chat requires an eligible ChatGPT account or a paid API project. Dictation uses a separately billed API key. Sending a message shares the current note, including unsaved changes. Optional starters can share excerpts before you send. The plugin stores encrypted sign-in data outside your vault to keep it separate from synced notes. The bundled sign-in kit is [for noncommercial use](#credits-and-licensing). [Review data and storage](#security-and-storage).
 
-Requires Obsidian Desktop 1.11.4 or later. Open [Sidebar Chat in the community directory](https://community.obsidian.md/plugins/sidebar-chat) or search for **Sidebar Chat** under **Settings → Community plugins → Browse**. Select **Install → Enable**.
+Requires **Obsidian Desktop 1.11.4 or later**. Choose one installation method.
 
-For manual installation, follow these steps.
+### Community plugins (recommended)
 
-1. Download the latest [sidebar-chat.zip](https://jspann21.github.io/sidebar-chat/sidebar-chat.zip). GitHub’s source code archives lack the built plugin.
-2. Extract its contents into `.obsidian/plugins/sidebar-chat/` inside your vault. Create the folder if needed. Replace `.obsidian` with your custom configuration folder if you use one.
-3. In **Settings → Community plugins**, enable community plugins, refresh the list, and turn on **Sidebar Chat**.
-4. Click the ribbon’s chat bubble or run **Sidebar Chat: Open chat** from the command palette.
+1. Open the [Sidebar Chat listing](https://community.obsidian.md/plugins/sidebar-chat) and click **Add to Obsidian**. You can also open **Settings → Community plugins → Browse** in Obsidian and search for **Sidebar Chat** by **jspann21**.
+2. If prompted, turn on community plugins for your vault.
+3. Click **Install**, then **Enable**. Obsidian downloads the files for you.
+
+For updates, open **Settings → Community plugins → Check for updates** and update **Sidebar Chat**.
+
+### Manual installation
+
+1. Download [sidebar-chat.zip](https://jspann21.github.io/sidebar-chat/sidebar-chat.zip) from GitHub Pages. GitHub’s **Source code** archives lack the built plugin.
+2. Extract the ZIP contents directly into `.obsidian/plugins/sidebar-chat/` inside your vault. Create the folder if needed. If you use a custom configuration folder, substitute its name for `.obsidian`.
+3. In **Settings → Community plugins**, turn on community plugins, refresh the installed plugins list, and enable **Sidebar Chat**.
+
+For manual updates, disable Sidebar Chat, replace the distributed files, then re-enable it. Keep `data.json` and `history.enc` to preserve settings and saved chats.
 
 <details>
 <summary>Check the folder and first launch</summary>
@@ -63,7 +83,9 @@ These files should sit directly inside the plugin folder, without an extra ZIP s
 
 </details>
 
-**Updating?** Disable the plugin, replace the distributed files, then re-enable it. Keep `data.json` and `history.enc` to preserve settings and chats.
+### Open Sidebar Chat
+
+Open a Markdown note, then click the chat bubble in the ribbon or run **Sidebar Chat: Open chat** from the command palette.
 
 ## Sign in and billing
 
@@ -122,10 +144,17 @@ Enable **Web search** from **+** or the **gear**. Try *“How can we watch heron
 
 | While working | In the answer |
 | --- | --- |
-| **Working** shows elapsed time. The [live preview](#features) briefly shows up to six domains as URLs arrive. **+1** means another page from that site. | **Searched the web** confirms a search. Click a domain to open the source. Expand activity, when available, for the public summary and citation details. |
+| **Working** shows elapsed time. The [live preview](#screenshots) briefly shows up to six domains as URLs arrive. **+1** means another page from that site. | **Searched the web** confirms a search. Click a domain to open the source. Expand activity, when available, for the public summary and citation details. |
 | <a href="docs/screenshots/web-toggle.webp"><img src="docs/screenshots/web-toggle.webp" width="236" alt="Web search enabled for this chat with a reset arrow beside it."></a> | <a href="docs/screenshots/web-answer.webp"><img src="docs/screenshots/web-answer.webp" width="380" alt="Completed answer with clickable source links beside the text they support."></a> |
 
 In vault settings, **Web search by default** is off initially. A chat’s switch overrides it until you click the reset arrow **Use vault default**.
+
+<details>
+<summary>See the full Obsidian window during a search</summary>
+
+<a href="docs/screenshots/web-in-progress.webp"><img src="docs/screenshots/web-in-progress.webp" width="100%" alt="A selected paragraph in Morning at Cedar Marsh alongside a Working timer, a Visit notes link and five web sources grouped into four domains."></a>
+
+</details>
 
 <details>
 <summary>Can I use my ChatGPT apps?</summary>
