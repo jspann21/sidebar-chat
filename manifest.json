@@ -2,7 +2,7 @@
   "id": "sidebar-chat",
   "name": "Sidebar Chat",
   "version": "1.0.3",
-  "minAppVersion": "1.11.4",
+  "minAppVersion": "1.11.5",
   "description": "Sign in with ChatGPT to discuss your open note, revise selected text, and review edits.",
   "author": "jspann21",
   "isDesktopOnly": true

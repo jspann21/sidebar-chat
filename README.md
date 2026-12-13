@@ -49,7 +49,7 @@ This independent plugin follows the [ChatGPT for Word](https://help.openai.com/e
 
 **Before you install** — This desktop plugin connects to OpenAI. Chat requires an eligible ChatGPT account or a paid API project. Dictation uses a separately billed API key. Sending a message shares the current note, including unsaved changes. Optional starters can share excerpts before you send. The plugin stores encrypted sign-in data outside your vault to keep it separate from synced notes. The bundled sign-in kit is [for noncommercial use](#credits-and-licensing). [Review data and storage](#security-and-storage).
 
-Requires **Obsidian Desktop 1.11.4 or later**. Choose one installation method.
+Requires **Obsidian Desktop 1.11.5 or later**. Choose one installation method.
 
 ### Community plugins (recommended)
 
