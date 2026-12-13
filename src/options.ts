@@ -329,6 +329,9 @@ export const helpRows: PreferenceRow[] = [
   {name: 'Review edits', desc: 'Turn off Apply edits automatically to review each proposal. You can allow edits for the vault or the current chat, or deny a proposal. Undo and Redo work for the latest chat edit in each note. Typing elsewhere is fine. Editing a passage in that change removes both actions.'},
   {name: 'API access', desc: 'Dictation requires a connection that allows API billing.',
     render: row => usageLink(row.descEl, 'OpenAI API documentation ↗', 'https://developers.openai.com/api/docs')},
+  {name: 'Documentation and support', aliases: ['GitHub', 'Report an issue'],
+    desc: 'Read the guide, check releases, or report an issue.',
+    render: row => usageLink(row.descEl, 'Sidebar Chat on GitHub ↗', 'https://github.com/jspann21/sidebar-chat')},
 ];
 
 export function clearHistoryPanel(plugin: ChatPlugin, {body, footer, close}: SidebarPanel) {

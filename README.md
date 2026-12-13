@@ -264,6 +264,7 @@ Open **Obsidian Settings → Sidebar Chat** for vault preferences. Use the sideb
 
 - **Open chat** reveals the sidebar. **Pane options** lets you collapse it or close the pane and release attachments.
 - **Gear → Help** offers **Using the sidebar**, **Account and usage**, and **Clear chat history** with confirmation.
+- **Using the sidebar → Documentation and support** links to [Sidebar Chat on GitHub](https://github.com/jspann21/sidebar-chat) for the guide, release notes, and issue tracker.
 
 <a href="docs/screenshots/appearance.webp"><img src="docs/screenshots/appearance.webp" width="245" alt="Theme choices for Obsidian, Light and Dark."></a>
 <a href="docs/screenshots/help-menu.webp"><img src="docs/screenshots/help-menu.webp" width="245" alt="Help menu with the guide, usage and history actions."></a>
@@ -291,7 +292,7 @@ Choose a model before sending. ChatGPT and API choices are separate. If a model 
 Both options start **off**. Click a suggestion to fill an empty draft. You decide when to send it.
 
 - **Starter prompt suggestions** can send the note title and up to 6,000 characters **before you send a message** when the sidebar is visible and the chat and draft are empty. This separate request uses ChatGPT limits or API billing.
-- **Follow-up prompt suggestions** use extra output tokens in the same reply.
+- **Follow-up prompt suggestions** appear at the end of the reply and scroll with it. Dismiss them with **×** or start typing. They use extra output tokens in the same reply.
 
 <details>
 <summary>Choose the starter model and compare suggestions</summary>

@@ -69,7 +69,7 @@ export class Sidebar extends ItemView {
   private starterPrompts: string[] = [];
   private starterController?: AbortController;
   private starterTimer?: number;
-  private followupPrompts = new WeakMap<Chat, string[]>();
+  private followupPrompts: string[] = [];
   private chips!: HTMLElement;
   private title!: HTMLElement;
   private noteLabel!: HTMLElement;
@@ -295,6 +295,7 @@ export class Sidebar extends ItemView {
     this.closePanel?.(false);
     this.historyModal?.close(); this.historyModal = undefined;
     this.closed = true;
+    this.followupPrompts = [];
     this.clearStarter();
     this.flushDraft();
     window.clearInterval(this.workingTimer); this.workingTimer = undefined;
@@ -503,13 +504,22 @@ export class Sidebar extends ItemView {
   }
   private renderPromptSuggestions() {
     this.suggest.empty();
-    if (this.pending || this.voice || this.input.value.trim()) return;
     const prefs = this.plugin.preferences;
+    // Once the user starts a new draft, clearing it must not revive the previous reply's prompts.
+    if (!prefs.followupSuggestions || this.input.value || this.pending) this.followupPrompts = [];
+    if (this.pending || this.voice || this.input.value.trim()) return;
     const followup = this.chat.messages.length > 0;
-    const labels = followup ? (prefs.followupSuggestions === true ? this.followupPrompts.get(this.chat) ?? [] : [])
-      : (prefs.starterSuggestions === true ? this.starterPrompts : []);
+    const labels = followup ? this.followupPrompts : (prefs.starterSuggestions === true ? this.starterPrompts : []);
     if (!labels.length) return;
-    this.suggest.createDiv({text: followup ? 'Follow-up suggestions' : 'Starter suggestions'});
+    const heading = this.suggest.createDiv({text: followup ? 'Follow-up suggestions' : 'Starter suggestions'});
+    if (followup) {
+      this.thread.append(this.suggest);
+      button(heading, 'Dismiss follow-up suggestions', () => {
+        this.followupPrompts = [];
+        this.suggest.empty();
+        this.focusInput();
+      }, 'x', 'cg-dismiss-suggestions');
+    } else this.composer.before(this.suggest);
     for (const label of labels) {
       const b = button(this.suggest, label, () => {
         if (this.syncNote() || this.input.value.trim() || this.pending) return;
@@ -997,6 +1007,8 @@ export class Sidebar extends ItemView {
     return true;
   }
   private switchChat(chat: Chat, focus = false) {
+    if (chat !== this.chat) this.followupPrompts = [];
+    this.suggest.empty();
     this.closePanel?.(false);
     this.flushDraft();
     if (this.files.length) this.chatFiles.set(this.chat.id, this.files);
@@ -1115,7 +1127,10 @@ export class Sidebar extends ItemView {
         }
       }
     }
-    this.thread.scrollTop = scrollTop ?? this.thread.scrollHeight;
+    this.renderPromptSuggestions();
+    // Keep the answer visible even when several long prompts follow it.
+    const overflow = this.followupPrompts.length ? Math.max(0, this.suggest.offsetHeight - this.thread.clientHeight / 3) : 0;
+    this.thread.scrollTop = scrollTop ?? (this.thread.scrollHeight - this.thread.clientHeight - overflow);
   }
   private passageLink(parent: HTMLElement, label: string, target: PassageTarget | undefined, hash: string | undefined, hint: string) {
     const active = !!target && target.hash === hash && target.from < target.to;
@@ -1465,9 +1480,8 @@ export class Sidebar extends ItemView {
         try { this.plugin.change(message.edit); } catch (e) { status = e instanceof Error ? e.message : 'Review the pending edit.'; }
       }
       if (!message.text && !message.edit) throw new Error(status || 'No answer returned. Check the selected model and try again.');
-      if (this.plugin.preferences.followupSuggestions === true && !messages.some(m => m.type === 'refusal') && parsed.suggestions.length)
-        this.followupPrompts.set(chat, parsed.suggestions);
-      else this.followupPrompts.delete(chat);
+      this.followupPrompts = this.plugin.preferences.followupSuggestions === true && !messages.some(m => m.type === 'refusal')
+        ? parsed.suggestions : [];
       chat.messages.push(user, message);
       this.plugin.history.changed(chat);
       replySaved = true;
@@ -1485,8 +1499,7 @@ export class Sidebar extends ItemView {
       if (this.pending === controller && !this.closed) {
         this.activeCredentials = undefined; this.pending = undefined; this.busy(false);
         const restoreSelection = rememberTranscriptSelection(this.thread);
-        // Follow-ups and selection chips shrink the transcript. Lay them out
-        // before scrolling, and keep the reader's place if they scrolled up.
+        // Keep the reader's place if they scrolled up while the reply streamed.
         const scrollTop = replySaved && !this.nearBottom() ? this.thread.scrollTop : undefined;
         this.context(true);
         this.renderChat({preview: replySaved ? webPreview : undefined, scrollTop});
