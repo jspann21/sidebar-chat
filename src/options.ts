@@ -143,21 +143,21 @@ export function credentials(plugin: ChatPlugin, refreshModels?: () => void) {
     modal.onClose = () => { session(); connection(); };
   });
 }
-export function dictationKey(plugin: ChatPlugin, signal: AbortSignal): Promise<string> {
+export function dictationKey(plugin: ChatPlugin, signal: AbortSignal): Promise<string | undefined> {
   if (plugin.preferences.connection === 'plan-only') return Promise.reject(new Error('Dictation requires API access in Account settings.'));
   return new Promise((resolve, reject) => {
     const modal = new Modal(plugin.app);
     modal.setTitle('Use API billing for dictation?');
     modal.contentEl.createEl('p', {text: 'Use your OpenAI API project for this request? Your normal chat connection stays selected.'});
     renderRows(modal.contentEl, [keyPicker(plugin)]);
-    let key = '';
+    let key: string | undefined;
     const close = () => modal.close();
     const actions = modal.contentEl.createDiv({cls: 'cg-dialog-actions'});
     button(actions, 'Cancel', close);
     button(actions, 'Use API key for this request', () => {
       try { key = plugin.key; close(); } catch (e) { new Notice((e as Error).message); }
     }, undefined, 'mod-cta');
-    modal.onClose = () => { signal.removeEventListener('abort', close); if (key) resolve(key); else reject(new Error('API request cancelled.')); };
+    modal.onClose = () => { signal.removeEventListener('abort', close); resolve(key); };
     if (signal.aborted) { reject(new Error('Request cancelled.')); return; }
     signal.addEventListener('abort', close, {once: true}); openThemedModal(plugin, modal);
   });

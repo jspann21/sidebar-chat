@@ -93,6 +93,7 @@ export class Sidebar extends ItemView {
   private closed = true;
   private pending?: AbortController;
   private workingTimer?: number;
+  private statusTimer?: number;
   private recorder?: MediaRecorder;
   private voice?: AbortController;
   private activeCredentials?: 'api' | 'plan';
@@ -299,6 +300,7 @@ export class Sidebar extends ItemView {
     this.clearStarter();
     this.flushDraft();
     window.clearInterval(this.workingTimer); this.workingTimer = undefined;
+    window.clearTimeout(this.statusTimer); this.statusTimer = undefined;
     this.pending?.abort(); this.pending = undefined; this.activeCredentials = undefined;
     this.stopVoice(); this.dismiss();
     this.pickingFor = undefined; this.files = []; this.chatFiles.clear();
@@ -317,7 +319,11 @@ export class Sidebar extends ItemView {
     const label = planOnly ? 'Dictation requires API access' : this.recorder?.state === 'recording' ? 'Finish dictation' : 'Dictate';
     this.mic.setAttribute('aria-label', label);
   }
-  private info(text: string) { this.status.setText(text); }
+  private info(text: string, durationMs?: number) {
+    window.clearTimeout(this.statusTimer);
+    this.statusTimer = durationMs ? window.setTimeout(() => this.info(''), durationMs) : undefined;
+    this.status.setText(text);
+  }
   private failure(error: unknown) {
     const message = error instanceof Error ? error.message : 'The request could not be completed.';
     this.info(message);
@@ -1527,6 +1533,7 @@ export class Sidebar extends ItemView {
     try {
       const key = this.plugin.preferences.connection === 'api' ? this.plugin.key : await dictationKey(this.plugin, controller.signal);
       controller.signal.throwIfAborted();
+      if (key === undefined) { this.info('Dictation cancelled.', 2000); return; }
       this.activeCredentials = 'api';
       stream = await navigator.mediaDevices.getUserMedia({audio: true});
       controller.signal.throwIfAborted();
