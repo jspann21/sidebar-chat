@@ -444,6 +444,12 @@ Outside the vault, `.config/sidebar-chat/<installation-id>/` in your home direct
 | Missing history key or unreadable file | Copy session-only chats before reloading. Restore the matching local history files and Obsidian keychain together. |
 | History won’t save | Keep the session open, copy unsaved messages, and check free space and permissions in the local history folder. |
 
+### “Plugin no longer active” after syncing
+
+Obsidian saves open tabs separately from the list of enabled plugins. If a sync conflict leaves the `sidebar-chat-view` tab open with Sidebar Chat disabled, turn it back on in **Settings → Community plugins**. If needed, reopen it with **Sidebar Chat: Open chat** from the command palette.
+
+To keep plugin switches local with Syncthing, add `/.obsidian/community-plugins.json` to [Ignore Patterns](https://docs.syncthing.net/users/ignoring.html) on each device you want to protect. This assumes the vault is the sync root and uses the default configuration folder. The rule covers **all community plugin switches**. Notes, plugin files, and plugin settings still sync.
+
 ## Changelog
 
 ### 1.0.3
