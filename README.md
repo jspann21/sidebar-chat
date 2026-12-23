@@ -410,6 +410,7 @@ The plugin uses local files and Obsidian’s keychain. There’s no SQL or plugi
 | `data.json` | **Plaintext** settings, model choices, custom instructions, and skills. If you link an API key, this file records only the name of its Obsidian keychain entry. |
 | Local history folder | **AES-256-GCM** encrypts each conversation and draft in a separate file. The encrypted index stores titles, draft previews, note paths, chat preferences, passage links, and the latest reversible edits. The sidebar loads transcripts as you open them. Replies and edits can contain note text. |
 | Obsidian local storage | The history folder ID, saving mode, and retention period for each vault on this device. |
+| Window session storage | With saving enabled, pending drafts and passage positions stay encrypted across an Obsidian reload. The plugin removes the temporary copy when it reads it back. |
 | Obsidian keychain | The optional API key itself and separate encryption keys for history and ChatGPT credentials. Internal keys can’t serve as API keys. |
 | Markdown notes | Edits become ordinary note text. History encryption covers only chat data. |
 

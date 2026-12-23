@@ -984,7 +984,7 @@ export class Sidebar extends ItemView {
   private clearDraftTimer() {
     window.clearTimeout(this.draftTimer); this.draftTimer = undefined;
   }
-  private flushDraft() {
+  flushDraft() {
     if (this.draftTimer === undefined) return;
     this.clearDraftTimer(); void this.plugin.save();
   }

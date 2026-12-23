@@ -79,6 +79,8 @@ export default class ChatPlugin extends Plugin {
       const paths = new Set(this.data.chats.filter(c => !c.deleted).map(c => c.notePath));
       for (const path of paths) if (path && !(this.app.vault.getAbstractFileByPath(path) instanceof TFile))
         this.updateChatPaths(path, null);
+      // An already loaded chat can render before the editor has its note text.
+      this.refreshEdits();
     });
     this.registerEditorExtension(EditorView.decorations.compute(['selection', 'doc'], state => {
       const {from, to} = state.selection.main;
@@ -90,7 +92,18 @@ export default class ChatPlugin extends Plugin {
       if (update.selectionSet || update.docChanged || update.focusChanged) this.refresh();
     }));
     this.register(() => this.flushTracking());
-    this.registerEvent(this.app.workspace.on('quit', () => this.flushTracking()));
+    this.registerEvent(this.app.workspace.on('quit', tasks => {
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW))
+        if (leaf.view instanceof Sidebar) leaf.view.flushDraft();
+      this.flushTracking();
+      tasks.addPromise(this.write);
+    }));
+    // Reload skips the quit event and cannot wait for asynchronous file I/O.
+    this.registerDomEvent(window, 'pagehide', () => {
+      if (!this.history.enabled || this.historyBlocked) return;
+      try { this.history.keepForReload(this.data); }
+      catch { console.warn('Sidebar Chat could not preserve pending changes for reload.'); }
+    });
     // Obsidian can reset an existing editor for another file before its batched file-open event.
     this.registerEditorExtension(ViewPlugin.define(() => {
       queueMicrotask(() => this.refresh(true));
@@ -101,6 +114,11 @@ export default class ChatPlugin extends Plugin {
     if (!this.history.enabled && this.history.retention === 'forever') return;
     try {
       const saved = await this.history.load();
+      if (this.history.enabled) {
+        try {
+          if (await this.history.restoreAfterReload(saved)) await this.history.save(saved);
+        } catch { new Notice('Could not restore all pending chat changes after reload.'); }
+      }
       await this.pruneHistory(saved);
       if (this.history.enabled) this.replaceHistory(saved);
     } catch (error) {
@@ -482,6 +500,7 @@ export default class ChatPlugin extends Plugin {
         }
       }
     }
+    this.history.trackingChanged(path);
     if (refresh) {
       queueMicrotask(() => this.refreshEdits());
       void this.save();

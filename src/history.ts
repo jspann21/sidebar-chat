@@ -4,7 +4,7 @@ import {homedir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
 import lockfile from 'proper-lockfile';
 import type {App} from 'obsidian';
-import type {Chat, Message, Saved} from './state';
+import type {Chat, Edit, Message, Saved} from './state';
 
 export type ChatHistory = Pick<Saved, 'chats' | 'currentByNote'>;
 export const emptyHistory = (): ChatHistory => ({chats: [], currentByNote: {}});
@@ -19,6 +19,11 @@ type Link = Pick<Message, 'citations' | 'edit'> & {position: number};
 type Entry = {summary: Summary; preview?: string; links: Link[]; file: string; bytes: number};
 type Index = {entries: Entry[]; currentByNote: Record<string, string>};
 type Transcript = Pick<Chat, 'id' | 'draft' | 'messages'>;
+type ReloadDraft = {summary: Summary; draft: string; current: boolean; existing: boolean};
+type ReloadLink = Pick<Link, 'position' | 'citations'> & {edit?: Pick<Edit, 'status' | 'tracking' | 'targets'>};
+type ReloadState = {drafts: ReloadDraft[]; links: {id: string; file: string; updates: ReloadLink[]}[]};
+type Pending = {chats: Set<Chat>; paths: Set<string>};
+const pendingChanges = (): Pending => ({chats: new Set(), paths: new Set()});
 
 export function expired(chat: Summary, retention: Retention, now: number) {
   if (retention === 'forever') return false;
@@ -56,12 +61,21 @@ function linksFor(messages: Message[]) {
   return links;
 }
 
+function restoreLink(message: Pick<Message, 'citations' | 'edit'>, {citations, edit}: ReloadLink) {
+  message.citations = citations;
+  if (edit && message.edit) {
+    const {status, targets, tracking} = edit;
+    Object.assign(message.edit, {status, targets, tracking});
+  }
+}
+
 export class HistoryStore {
   private local: LocalSettings;
   private revision: string | null = null;
   private entries = new Map<string, Entry>();
   private deferred = new WeakMap<Chat, Entry>();
-  private dirty = new Set<Chat>();
+  private dirty = pendingChanges();
+  private saving?: Pending;
   private indexHash?: string;
   private indexBytes = 0;
   private cleanup = new Set<string>();
@@ -172,7 +186,7 @@ export class HistoryStore {
       check();
       this.keyHash = fingerprint(key) ?? undefined;
       this.entries = entries;
-      this.dirty.clear();
+      this.dirty = pendingChanges();
       this.indexHash = json ? fingerprint(json) ?? undefined : undefined;
       this.revision = fingerprint(raw);
       this.indexBytes = raw?.length ?? 0;
@@ -187,7 +201,66 @@ export class HistoryStore {
   }
   links(chat: Chat) { return this.deferred.get(chat)?.links ?? chat.messages; }
   changed(chat: Chat) {
-    if (this.enabled && this.loaded(chat)) this.dirty.add(chat);
+    if (this.enabled && this.loaded(chat)) this.dirty.chats.add(chat);
+  }
+  trackingChanged(path: string) {
+    if (this.enabled) this.dirty.paths.add(path);
+  }
+  private get reloadKey() { return localKey + '-reload-' + this.local.id; }
+  keepForReload(history: ChatHistory) {
+    const state: ReloadState = {drafts: [], links: []};
+    for (const chat of history.chats) {
+      if (chat.deleted) continue;
+      const entry = this.entries.get(chat.id);
+      const path = chat.notePath;
+      if (entry && path && (this.dirty.paths.has(path) || this.saving?.paths.has(path))) {
+        // Keep positions only. The transcript and original edit text stay on disk.
+        const links = this.deferred.get(chat)?.links ?? linksFor(chat.messages);
+        const updates = links.map(({position, citations, edit}) => ({position, citations,
+          edit: edit && {status: edit.status, tracking: edit.tracking, targets: edit.targets}}));
+        if (updates.length) state.links.push({id: chat.id, file: entry.file, updates});
+      }
+      if (chat.draft === undefined || (!this.dirty.chats.has(chat) && !this.saving?.chats.has(chat))) continue;
+      const {messages, draft, ...summary} = chat;
+      state.drafts.push({summary, draft, current: history.currentByNote[path ?? ''] === chat.id,
+        existing: !!entry || messages.length > 0});
+    }
+    if (!state.drafts.length && !state.links.length) return;
+    const name = this.reloadKey;
+    const encrypted = this.seal(this.key(), name, JSON.stringify(state));
+    window.sessionStorage.setItem(name, encrypted.toString('base64'));
+  }
+  async restoreAfterReload(history: ChatHistory) {
+    const name = this.reloadKey;
+    const raw = window.sessionStorage.getItem(name);
+    if (!raw) return false;
+    window.sessionStorage.removeItem(name);
+    const {drafts, links} = JSON.parse(this.decode(this.key(), name, Buffer.from(raw, 'base64')).toString('utf8')) as ReloadState;
+    for (const {id, file, updates} of links) {
+      const entry = this.entries.get(id);
+      if (!entry || entry.file !== file) continue;
+      const byPosition = new Map(updates.map(update => [update.position, update]));
+      for (const link of entry.links) {
+        const update = byPosition.get(link.position);
+        if (update) restoreLink(link, update);
+      }
+    }
+    for (const {summary, draft, current, existing} of drafts) {
+      let chat = history.chats.find(c => c.id === summary.id);
+      if (chat) {
+        if (chat.deleted || chat.updated > summary.updated) continue;
+        await this.openChat(chat);
+      } else {
+        if (existing) continue;
+        chat = {...summary, messages: []};
+        history.chats.push(chat);
+      }
+      chat.draft = draft;
+      chat.updated = summary.updated;
+      if (current) history.currentByNote[chat.notePath ?? ''] = chat.id;
+      this.changed(chat);
+    }
+    return true;
   }
   async openChat(chat: Chat) {
     const entry = this.deferred.get(chat);
@@ -196,13 +269,10 @@ export class HistoryStore {
     const body = JSON.parse(this.decode(this.key(), entry.file, raw).toString('utf8')) as Transcript;
     if (body.id !== chat.id || !Array.isArray(body.messages)) throw new Error('Invalid conversation.');
     if (!this.deferred.has(chat)) return;
-    for (const {position, citations, edit} of entry.links) {
-      const message = body.messages[position];
-      message.citations = citations;
-      if (edit && message.edit) {
-        const {status, targets, tracking} = edit;
-        Object.assign(message.edit, {status, targets, tracking, path: chat.notePath});
-      }
+    for (const link of entry.links) {
+      const message = body.messages[link.position];
+      restoreLink(message, link);
+      if (message.edit && chat.notePath) message.edit.path = chat.notePath;
     }
     chat.draft = body.draft;
     chat.messages = body.messages;
@@ -218,7 +288,7 @@ export class HistoryStore {
       const previous = this.entries.get(chat.id);
       const {messages, draft, ...summary} = chat;
       let location: Pick<Entry, 'file' | 'bytes'>;
-      if (!previous || dirty.has(chat)) {
+      if (!previous || dirty.chats.has(chat)) {
         if (!this.loaded(chat)) throw new Error('Conversation has not been opened.');
         const json = JSON.stringify({id: chat.id, messages, draft});
         location = {file: randomUUID() + '.enc', bytes: Buffer.byteLength(json) + 28};
@@ -233,7 +303,8 @@ export class HistoryStore {
     }
     const index = JSON.stringify({entries: [...entries.values()], currentByNote: history.currentByNote});
     const hash = fingerprint(Buffer.from(index));
-    this.dirty = new Set();
+    this.dirty = pendingChanges();
+    this.saving = dirty;
     try {
       if (hash === this.indexHash && !this.cleanup.size) return;
       await this.locked(async check => {
@@ -260,8 +331,11 @@ export class HistoryStore {
         await this.clean();
       });
     } catch (error) {
-      for (const chat of dirty) this.dirty.add(chat);
+      for (const chat of dirty.chats) this.dirty.chats.add(chat);
+      for (const path of dirty.paths) this.dirty.paths.add(path);
       throw error;
+    } finally {
+      this.saving = undefined;
     }
   }
   private async publish(archive: Buffer, check: () => void) {
@@ -276,6 +350,7 @@ export class HistoryStore {
     this.indexBytes = archive.length;
   }
   async clear() {
+    window.sessionStorage.removeItem(this.reloadKey);
     if (!this.app.loadLocalStorage(localKey)) return;
     await this.locked(async check => {
       this.cleanup = new Set(await this.files());
@@ -287,7 +362,7 @@ export class HistoryStore {
       this.indexHash = undefined;
       this.indexBytes = 0;
       this.entries.clear();
-      this.dirty.clear();
+      this.dirty = pendingChanges();
     });
   }
 }
