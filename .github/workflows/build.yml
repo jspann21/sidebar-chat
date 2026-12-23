@@ -97,6 +97,7 @@ jobs:
           <title>Sidebar Chat for Obsidian</title>
           <h1>Sidebar Chat for Obsidian</h1>
           <p><a href="sidebar-chat.zip" download>Download Sidebar Chat $GITHUB_REF_NAME (ZIP)</a></p>
+          <p><a href="https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME">What's new in $GITHUB_REF_NAME</a> · <a href="https://github.com/$GITHUB_REPOSITORY#changelog">Full changelog</a></p>
           <p><a href="https://github.com/$GITHUB_REPOSITORY#install">Installation instructions</a></p>
           </html>
           EOF

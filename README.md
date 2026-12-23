@@ -453,6 +453,16 @@ To keep plugin switches local with Syncthing, add `/.obsidian/community-plugins.
 
 ## Changelog
 
+### 1.0.4
+
+**Requires Obsidian Desktop 1.11.5 or later** for encrypted key storage.
+
+- With **Save on this device** enabled, closing or reloading Obsidian right after typing now keeps the last words of your draft. **Session only** still clears chats when you quit or reload.
+- Passage links and Undo or Redo stay available after you edit elsewhere in the note and immediately reload. Undo preserves your unrelated changes.
+- Follow-up suggestions now scroll with the reply. Click **×** or start typing to dismiss them.
+- Cancelling dictation or choosing the open note with `@` now shows a brief message that clears after two seconds.
+- Open **Documentation and support** in Sidebar Chat settings for the GitHub guide and issue tracker. The [troubleshooting guide](https://github.com/jspann21/sidebar-chat#troubleshooting) also explains how to restore a tab disabled by a vault sync conflict.
+
 ### 1.0.3
 
 **Sync your notes and keep chats on each computer.** If you sync your vault with Syncthing, Obsidian Sync, or another tool, you can now save chats on your laptop without needing your desktop’s encryption key. New chat files live outside the vault. Clearing chats on one computer leaves the other computer’s history alone.
