@@ -614,7 +614,7 @@ export class Sidebar extends ItemView {
     if (heading !== undefined) {
       replacement = this.app.fileManager.generateMarkdownLink(file, file.path, '#' + heading);
       if (!/^\s/.test(this.input.value.slice(range.end))) replacement += ' ';
-    } else if (file === this.file) this.info('The open note is already included.');
+    } else if (file === this.file) this.info('The open note is already included.', 2000);
     else if (!this.files.some(a => 'note' in a && a.note === file)) this.files.push({note: file});
     this.input.setRangeText(replacement, range.start, range.end, 'end');
     this.plugin.remember(this.chat); this.storeDraft(); this.resizeInput();
